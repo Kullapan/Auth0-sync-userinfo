@@ -1,0 +1,52 @@
+sequenceDiagram
+    autonumber
+    participant Talend as Talend ETL + RDS
+    participant MiddleAPI as Local API (Middle Layer)
+    participant Auth0 as Auth0
+    participant EmailGW as Email Gateway
+
+    rect rgb(240, 255, 240)
+    note right of Talend: 2. Refresh Mirror Mode (Targeted Update & Notification)
+    
+    Talend->>MiddleAPI: GET /api/v1/users/export-snapshot
+    MiddleAPI->>Auth0: POST /api/v2/jobs/users-exports (สั่ง Bulk Export)
+    Auth0-->>MiddleAPI: HTTP 202 Accepted (ส่งคืน job_id)
+    MiddleAPI-->>Talend: ส่งคืน job_id
+    
+    %% Polling รอจนกว่าจะ Export เสร็จ
+    loop Polling Export Job Status
+        Talend->>MiddleAPI: GET /api/v1/jobs/{job_id}/status
+        MiddleAPI->>Auth0: GET /api/v2/jobs/{job_id}
+        Auth0-->>MiddleAPI: สถานะ 'completed'
+        MiddleAPI-->>Talend: สถานะ 'completed'
+    end
+    
+    %% [ส่วนที่เพิ่มใหม่] ขอ Link ใหม่เพื่อความชัวร์ก่อนดาวน์โหลด
+    Note right of Talend: ขอ Link ใหม่เพื่อให้แน่ใจว่า Location URL<br/>จะไม่หมดอายุ (มีเวลา 60 วินาทีเสมอ)
+    Talend->>MiddleAPI: GET /api/v1/jobs/{job_id}/download-link
+    MiddleAPI->>Auth0: GET /api/v2/jobs/{job_id} (ดึงข้อมูล Job อีกครั้ง)
+    Auth0-->>MiddleAPI: ส่งคืน Location URL เส้นใหม่ที่สดใหม่ที่สุด
+    
+    %% เริ่มกระบวนการดาวน์โหลด
+    MiddleAPI->>Auth0: ดาวน์โหลดไฟล์ Snapshot ผ่าน Location URL ใหม่ทันที
+    Auth0-->>MiddleAPI: ข้อมูล Snapshot (.json / .csv)
+    MiddleAPI-->>Talend: Stream ข้อมูล Snapshot กลับให้ Talend
+    
+    %% กระบวนการเปรียบเทียบและอัปเดตเฉพาะจุด (Targeted Update)
+    Talend->>Talend: ดัมพ์ข้อมูลลงตารางชั่วคราว stg_auth0_actual_snapshot
+    Talend->>Talend: SQL Diff เทียบ stg_auth0_actual_snapshot กับ stg_auth0_sent_mirror
+    Note right of Talend: ตรวจหา Data Drift (ข้อมูลบน Auth0 ที่ไม่ตรงกับ Mirror ของเรา)
+    
+    opt กรณีพบข้อมูลไม่ตรงกัน (Data Drift Found)
+        Talend->>Talend: Update ทับเฉพาะ "เรคคอร์ดที่ไม่ตรงกัน" ลงใน stg_auth0_sent_mirror
+        
+        %% รวบรวมและส่ง Email
+        Talend->>Talend: รวบรวมสรุปผล (Total Diff) และ List รายชื่อ Row ที่ถูกแก้ไขบน Auth0
+        Talend->>MiddleAPI: POST /api/v1/notifications/email-summary (Payload: สรุปผล + Diff List)
+        MiddleAPI->>EmailGW: Forward Payload / เรียกใช้บริการ Email Gateway
+        EmailGW-->>MiddleAPI: HTTP 200 OK (สถานะส่ง Email สำเร็จ)
+        MiddleAPI-->>Talend: HTTP 200 OK (จบการทำงาน)
+        
+        Note right of Talend: ข้อมูลที่ไม่ตรงกันเหล่านี้ จะถูก Daily Job<br/>ในวันถัดไปดึงจาก LODS มาทับซ่อมให้อัตโนมัติ
+    end
+    end

@@ -1,0 +1,50 @@
+sequenceDiagram
+    autonumber
+    participant LODS as LODS (Source)
+    participant Talend as Talend ETL + RDS
+    participant MiddleAPI as Local API (Middle Layer)
+    participant Auth0 as Auth0
+    participant EmailGW as Email Gateway
+
+    rect rgb(230, 240, 255)
+    note right of LODS: 1. Daily Incremental Sync & Auto-Heal (Chunking & Notification)
+    
+    LODS->>Talend: Extract ข้อมูลผู้ใช้ทั้งหมด (~200,000 เรคคอร์ด)
+    Talend->>Talend: SQL Diff เทียบกับ stg_auth0_sent_mirror
+    Note right of Talend: ได้ผลต่าง (Data Diff) รวมข้อมูลใหม่และที่ต้องซ่อม<br/>หากผลต่างเกิน 20,000 เรคคอร์ด จะเข้าสู่การตัดแบ่งไฟล์ (Chunking)
+    
+    %% ลูปการหั่นไฟล์และส่งข้อมูล (Chunking Loop)
+    loop ตัดแบ่งส่งข้อมูล (Chunking) ทีละ 15,000 - 20,000 เรคคอร์ด
+        Talend->>MiddleAPI: POST /api/v1/users/sync-incremental (ส่ง JSON ทีละ Chunk)
+        MiddleAPI->>Auth0: POST /api/v2/jobs/users-imports (upsert=true)
+        Auth0-->>MiddleAPI: HTTP 202 Accepted (ส่งคืน job_id ของรอบนั้น)
+        MiddleAPI-->>Talend: HTTP 202 Accepted (ส่งคืน job_id)
+        
+        %% Polling รอจนกว่า Job ของ Chunk นั้นจะเสร็จ
+        loop Polling Job Status (เช็กทุก X วินาที)
+            Talend->>MiddleAPI: GET /api/v1/jobs/{job_id}/status
+            MiddleAPI->>Auth0: GET /api/v2/jobs/{job_id}
+            Auth0-->>MiddleAPI: HTTP 200 OK (สถานะ 'completed', 'failed')
+            MiddleAPI-->>Talend: ส่งคืนสถานะ
+        end
+        
+        %% เช็ก Error รายบุคคลใน Chunk นั้น
+        opt กรณีพบปัญหาแค่บาง Row (Partial Failures)
+            Talend->>MiddleAPI: GET /api/v1/jobs/{job_id}/errors
+            MiddleAPI->>Auth0: GET /api/v2/jobs/{job_id}/errors
+            Auth0-->>MiddleAPI: HTTP 200 OK (รายการ Error รายบุคคลของ Chunk)
+            MiddleAPI-->>Talend: ส่งคืนรายละเอียดข้อผิดพลาด
+            Talend->>Talend: แยก Row ที่ Error ไปบันทึกลงตาราง Error Log (สะสมไว้)
+        end
+
+        %% อัปเดตเฉพาะคนที่สำเร็จใน Chunk นั้นลง Mirror
+        Talend->>Talend: Upsert เฉพาะ "เรคคอร์ดที่สำเร็จ" ลงตาราง stg_auth0_sent_mirror
+    end
+    
+    %% ขั้นตอนการรวบรวมผลลัพธ์และส่ง Email Notification
+    Talend->>Talend: รวบรวมสรุปผล (Total Success, Total Failed) และ List รายชื่อ Row ที่มีปัญหา
+    Talend->>MiddleAPI: POST /api/v1/notifications/email-summary (Payload: สรุปผล + Error List)
+    MiddleAPI->>EmailGW: Forward Payload / เรียกใช้บริการ Email Gateway (SMTP / API)
+    EmailGW-->>MiddleAPI: HTTP 200 OK (สถานะการส่ง Email สำเร็จ)
+    MiddleAPI-->>Talend: HTTP 200 OK (จบการทำงานของ Job ประจำวัน)
+    end

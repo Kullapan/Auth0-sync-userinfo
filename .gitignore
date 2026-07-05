@@ -1,0 +1,60 @@
+# =========================================================================
+# IDE and System Files
+# =========================================================================
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+.DS_Store
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+Desktop.ini
+
+# =========================================================================
+# Kotlin / Gradle / Spring Boot (03-middle-api-layer)
+# =========================================================================
+.gradle/
+**/build/
+**/bin/
+**/out/
+.gradletasknamecache
+*gradle-wrapper.jar
+
+# =========================================================================
+# Python / Talend ETL Simulation (02-talend-etl-layer)
+# =========================================================================
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.venv/
+ENV/
+env.bak/
+venv.bak/
+.ipynb_checkpoints/
+run_state.json
+
+# =========================================================================
+# Logs and Local Outputs
+# =========================================================================
+*.log
+**/email-notifications.log
+logs/
+*.tmp
+*.temp
+
+# =========================================================================
+# Secrets and Local Configurations
+# =========================================================================
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.p12
+*.jks

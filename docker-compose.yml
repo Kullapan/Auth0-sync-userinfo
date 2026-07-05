@@ -1,0 +1,110 @@
+version: "3.9"
+
+# =============================================================================
+#  Auth0 Incremental ETL Demo – Docker Compose
+# =============================================================================
+#  Services:
+#    postgres  – PostgreSQL 15 (Hop 1: Database Layer)
+#    api       – Kotlin Spring Boot Middle API (Hop 3)
+#
+#  Usage:
+#    docker-compose up -d
+#    docker-compose logs -f api
+#    docker-compose down -v   # removes containers AND volumes
+# =============================================================================
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # Hop 1: PostgreSQL Database
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:15-alpine
+    container_name: auth0sync_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB:       auth0sync_demo
+      POSTGRES_USER:     auth0sync
+      POSTGRES_PASSWORD: auth0sync_secret
+    ports:
+      - "5432:5432"
+    volumes:
+      # Data persistence
+      - postgres_data:/var/lib/postgresql/data
+      # Auto-run init scripts on first start (alphabetical order)
+      - ./01-database-layer/init-scripts/01-create-lods-mock.sql:/docker-entrypoint-initdb.d/01-create-lods-mock.sql:ro
+      - ./01-database-layer/init-scripts/02-create-mirror-tables.sql:/docker-entrypoint-initdb.d/02-create-mirror-tables.sql:ro
+      - ./01-database-layer/init-scripts/03-create-error-logs.sql:/docker-entrypoint-initdb.d/03-create-error-logs.sql:ro
+      - ./01-database-layer/mock-data/seed-users.sql:/docker-entrypoint-initdb.d/04-seed-users.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U auth0sync -d auth0sync_demo"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - auth0sync_net
+
+  # ---------------------------------------------------------------------------
+  # Hop 3: Middle API Layer (Kotlin + Spring Boot)
+  # ---------------------------------------------------------------------------
+  api:
+    build:
+      context: ./03-middle-api-layer
+      dockerfile: Dockerfile
+    container_name: auth0sync_api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # -----------------------------------------------------------------------
+      # Mock Mode (set to false and fill real Auth0 credentials to use real SaaS)
+      # -----------------------------------------------------------------------
+      MOCK_AUTH0: "true"
+
+      # -----------------------------------------------------------------------
+      # Auth0 Management API credentials (only used when MOCK_AUTH0=false)
+      # -----------------------------------------------------------------------
+      AUTH0_DOMAIN:              "your-tenant.auth0.com"
+      AUTH0_CLIENT_ID:           "your-client-id"
+      AUTH0_CLIENT_SECRET:       "your-client-secret"
+      AUTH0_AUDIENCE:            "https://your-tenant.auth0.com/api/v2/"
+      AUTH0_MANAGEMENT_API_BASE_URL: "https://your-tenant.auth0.com"
+
+      # -----------------------------------------------------------------------
+      # Email notification log path inside container
+      # -----------------------------------------------------------------------
+      EMAIL_LOG_PATH: "/app/logs/email-notifications.log"
+
+      # -----------------------------------------------------------------------
+      # Spring datasource (for future persistence features)
+      # -----------------------------------------------------------------------
+      SPRING_DATASOURCE_URL:      "jdbc:postgresql://postgres:5432/auth0sync_demo"
+      SPRING_DATASOURCE_USERNAME: "auth0sync"
+      SPRING_DATASOURCE_PASSWORD: "auth0sync_secret"
+    ports:
+      - "8080:8080"
+    volumes:
+      # Persist email notification logs to host
+      - api_logs:/app/logs
+    networks:
+      - auth0sync_net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health || curl -f http://localhost:8080/api/v1/users/export-snapshot || exit 0"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+# =============================================================================
+# Networks & Volumes
+# =============================================================================
+networks:
+  auth0sync_net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+    driver: local
+  api_logs:
+    driver: local

@@ -1,0 +1,272 @@
+{
+  "info": {
+    "_postman_id": "f0e1d2c3-b4a5-6789-0fed-cba987654321",
+    "name": "Auth0 Mock API – Response Inspection",
+    "description": "Standalone collection for manually inspecting and validating each individual Mock API endpoint.\n\nUse this collection to:\n- Verify each endpoint returns the correct shape independently\n- Confirm mock mode behavior (status progression, 2% error simulation)\n- Check that the 60-second download-link TTL logic works\n- Validate HTML email log output format\n\nPrerequisites:\n- Set environment variable `baseUrl` to http://localhost:8080\n- Set `MOCK_AUTH0=true` (default in Dockerfile)\n- API must be running",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl",    "value": "http://localhost:8080", "type": "string" },
+    { "key": "testJobId",  "value": "",                     "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Sync Endpoints",
+      "item": [
+        {
+          "name": "POST sync-incremental (1 user)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('has jobId', () => pm.expect(body.jobId).to.be.a('string'));",
+                  "pm.test('has status', () => pm.expect(body.status).to.be.a('string'));",
+                  "pm.test('has totalRecords', () => pm.expect(body.totalRecords).to.eql(1));",
+                  "pm.collectionVariables.set('testJobId', body.jobId);",
+                  "console.log('Captured testJobId =', body.jobId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/users/sync-incremental", "host": ["{{baseUrl}}"], "path": ["api","v1","users","sync-incremental"] },
+            "body": {
+              "mode": "raw",
+              "raw": "[\n  {\n    \"email\": \"inspect_test@mock-lods.internal\",\n    \"connection\": \"Username-Password-Authentication\",\n    \"app_metadata\": { \"userid\": \"test-uuid-0001\", \"firstname\": \"Inspect\", \"lastname\": \"Test\" },\n    \"user_metadata\": { \"mobileno\": \"+66012345678\" }\n  }\n]"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "GET job status (queued→completed progression)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('has jobId', () => pm.expect(body.jobId).to.be.a('string'));",
+                  "pm.test('has status', () => pm.expect(body.status).to.be.a('string'));",
+                  "pm.test('has summary object', () => pm.expect(body.summary).to.be.an('object'));",
+                  "pm.test('summary has total/processed/failed', () => {",
+                  "    pm.expect(body.summary.total).to.be.a('number');",
+                  "    pm.expect(body.summary.processed).to.be.a('number');",
+                  "    pm.expect(body.summary.failed).to.be.a('number');",
+                  "});",
+                  "console.log('Status =', body.status, '| Summary:', JSON.stringify(body.summary));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1/jobs/{{testJobId}}/status", "host": ["{{baseUrl}}"], "path": ["api","v1","jobs","{{testJobId}}","status"] }
+          },
+          "response": []
+        },
+        {
+          "name": "GET job errors (may be empty if no errors)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('Response is array', () => pm.expect(body).to.be.an('array'));",
+                  "if (body.length > 0) {",
+                  "    pm.test('Error has userId field', () => pm.expect(body[0].userId).to.be.a('string'));",
+                  "    pm.test('Error has email field', () => pm.expect(body[0].email).to.be.a('string'));",
+                  "    pm.test('Error has errorCode field', () => pm.expect(body[0].errorCode).to.be.a('string'));",
+                  "    pm.test('Error has message field', () => pm.expect(body[0].message).to.be.a('string'));",
+                  "}",
+                  "console.log('Error count:', body.length);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1/jobs/{{testJobId}}/errors", "host": ["{{baseUrl}}"], "path": ["api","v1","jobs","{{testJobId}}","errors"] }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Export Endpoints",
+      "item": [
+        {
+          "name": "GET export-snapshot (triggers export job)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('has jobId', () => pm.expect(body.jobId).to.be.a('string'));",
+                  "pm.test('has status', () => pm.expect(body.status).to.be.a('string'));",
+                  "pm.test('has message', () => pm.expect(body.message).to.be.a('string'));",
+                  "pm.collectionVariables.set('testJobId', body.jobId);",
+                  "console.log('Export Job ID =', body.jobId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1/users/export-snapshot", "host": ["{{baseUrl}}"], "path": ["api","v1","users","export-snapshot"] }
+          },
+          "response": []
+        },
+        {
+          "name": "GET download-link (60-sec TTL)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('has jobId', () => pm.expect(body.jobId).to.be.a('string'));",
+                  "pm.test('has downloadUrl', () => pm.expect(body.downloadUrl).to.be.a('string').and.not.empty);",
+                  "pm.test('has expiresAt', () => pm.expect(body.expiresAt).to.be.a('string'));",
+                  "const expiresAt = new Date(body.expiresAt);",
+                  "const now = new Date();",
+                  "const diffSec = (expiresAt - now) / 1000;",
+                  "pm.test('expiresAt is ~60s in the future', () => pm.expect(diffSec).to.be.within(50, 70));",
+                  "console.log('Download URL:', body.downloadUrl, '| TTL remaining:', Math.round(diffSec) + 's');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1/jobs/{{testJobId}}/download-link", "host": ["{{baseUrl}}"], "path": ["api","v1","jobs","{{testJobId}}","download-link"] }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Notification Endpoints",
+      "item": [
+        {
+          "name": "POST email-summary (no errors)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('sent is true', () => pm.expect(body.sent).to.be.true);",
+                  "pm.test('logPath present', () => pm.expect(body.logPath).to.be.a('string').and.not.empty);",
+                  "console.log('Email logged to:', body.logPath);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/notifications/email-summary", "host": ["{{baseUrl}}"], "path": ["api","v1","notifications","email-summary"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"totalSynced\": 15000,\n  \"totalErrors\": 0,\n  \"durationSeconds\": 87,\n  \"chunksProcessed\": 1,\n  \"errorDetails\": []\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "POST email-summary (with errors)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('sent is true', () => pm.expect(body.sent).to.be.true);",
+                  "pm.test('logPath present', () => pm.expect(body.logPath).to.be.a('string'));",
+                  "console.log('Error summary email logged to:', body.logPath);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/notifications/email-summary", "host": ["{{baseUrl}}"], "path": ["api","v1","notifications","email-summary"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"totalSynced\": 14700,\n  \"totalErrors\": 300,\n  \"durationSeconds\": 142,\n  \"chunksProcessed\": 1,\n  \"errorDetails\": [\n    { \"userId\": \"auth0|abc001\", \"email\": \"bad_user_1@mock-lods.internal\", \"errorCode\": \"DUPLICATE_EMAIL\", \"message\": \"A user with this email already exists\" },\n    { \"userId\": \"auth0|abc002\", \"email\": \"bad_user_2@mock-lods.internal\", \"errorCode\": \"INVALID_PHONE\", \"message\": \"Phone number format is invalid\" },\n    { \"userId\": \"auth0|abc003\", \"email\": \"bad_user_3@mock-lods.internal\", \"errorCode\": \"MISSING_FIELD\", \"message\": \"Required field 'firstname' is missing\" }\n  ]\n}"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Error & Edge Cases",
+      "item": [
+        {
+          "name": "GET status for non-existent jobId",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 404 for unknown job', () => pm.response.to.have.status(404));",
+                  "console.log('Response:', pm.response.text());"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1/jobs/nonexistent-job-id-00000/status", "host": ["{{baseUrl}}"], "path": ["api","v1","jobs","nonexistent-job-id-00000","status"] }
+          },
+          "response": []
+        },
+        {
+          "name": "POST sync-incremental with empty array",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 400 for empty array', () => pm.response.to.have.status(400));",
+                  "console.log('Response:', pm.response.text());"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/users/sync-incremental", "host": ["{{baseUrl}}"], "path": ["api","v1","users","sync-incremental"] },
+            "body": { "mode": "raw", "raw": "[]" }
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,245 @@
+{
+  "info": {
+    "_postman_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+    "name": "Auth0 Incremental ETL – Full Demo",
+    "description": "Complete E2E Postman collection for the Auth0 Incremental ETL Demo.\n\nContains two folders:\n1. **Daily Sync & Auto-Heal** – triggers the incremental sync pipeline and verifies job completion.\n2. **Refresh Mirror (Self-Healing)** – triggers an Auth0 snapshot export, polls for completion, and validates reconciliation.\n\nAll requests target the Middle API Layer (Hop 3) running at {{baseUrl}}.\n\nPrerequisites:\n- Set environment variable `baseUrl` to http://localhost:8080\n- The Middle API must be running (docker-compose up, or Gradle bootRun with MOCK_AUTH0=true)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl",    "value": "http://localhost:8080", "type": "string" },
+    { "key": "jobId",      "value": "",                     "type": "string" },
+    { "key": "exportJobId","value": "",                     "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Flow 1 – Daily Sync & Auto-Heal",
+      "description": "Runs the incremental sync pipeline:\n1. POST a chunk of users to sync-incremental\n2. Poll job status until completed\n3. Retrieve job errors\n4. Send email summary",
+      "item": [
+        {
+          "name": "1.1 – Submit User Chunk for Sync",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('jobId returned', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.jobId).to.be.a('string').and.not.empty;",
+                  "    pm.collectionVariables.set('jobId', body.jobId);",
+                  "    console.log('Job ID captured:', body.jobId);",
+                  "});",
+                  "pm.test('status is queued or processing', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(['queued','processing','completed']).to.include(body.status);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/users/sync-incremental", "host": ["{{baseUrl}}"], "path": ["api","v1","users","sync-incremental"] },
+            "body": {
+              "mode": "raw",
+              "raw": "[\n  {\n    \"email\": \"user_00001@mock-lods.internal\",\n    \"connection\": \"Username-Password-Authentication\",\n    \"app_metadata\": {\n      \"userid\": \"aaa00001-0000-0000-0000-000000000001\",\n      \"firstname\": \"Alice\",\n      \"lastname\": \"Smith\"\n    },\n    \"user_metadata\": {\n      \"mobileno\": \"+660100000001\"\n    }\n  },\n  {\n    \"email\": \"user_00002@mock-lods.internal\",\n    \"connection\": \"Username-Password-Authentication\",\n    \"app_metadata\": {\n      \"userid\": \"bbb00002-0000-0000-0000-000000000002\",\n      \"firstname\": \"Bob\",\n      \"lastname\": \"Jones\"\n    },\n    \"user_metadata\": {\n      \"mobileno\": \"+660100000002\"\n    }\n  },\n  {\n    \"email\": \"user_00003@mock-lods.internal\",\n    \"connection\": \"Username-Password-Authentication\",\n    \"app_metadata\": {\n      \"userid\": \"ccc00003-0000-0000-0000-000000000003\",\n      \"firstname\": \"Carol\",\n      \"lastname\": \"Wang\"\n    },\n    \"user_metadata\": {\n      \"mobileno\": \"+660100000003\"\n    }\n  }\n]"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "1.2 – Poll Job Status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('jobId matches', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.jobId).to.eql(pm.collectionVariables.get('jobId'));",
+                  "});",
+                  "pm.test('status field present', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.status).to.be.a('string');",
+                  "    console.log('Job status:', body.status, '| Summary:', JSON.stringify(body.summary));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1/jobs/{{jobId}}/status", "host": ["{{baseUrl}}"], "path": ["api","v1","jobs","{{jobId}}","status"] }
+          },
+          "response": []
+        },
+        {
+          "name": "1.3 – Get Job Errors",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('errors is array', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body).to.be.an('array');",
+                  "    console.log('Error count:', body.length);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1/jobs/{{jobId}}/errors", "host": ["{{baseUrl}}"], "path": ["api","v1","jobs","{{jobId}}","errors"] }
+          },
+          "response": []
+        },
+        {
+          "name": "1.4 – Send Email Summary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('sent is true', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.sent).to.be.true;",
+                  "    console.log('Email log path:', body.logPath);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/notifications/email-summary", "host": ["{{baseUrl}}"], "path": ["api","v1","notifications","email-summary"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"totalSynced\": 3,\n  \"totalErrors\": 0,\n  \"durationSeconds\": 12,\n  \"chunksProcessed\": 1,\n  \"errorDetails\": []\n}"
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Flow 2 – Refresh Mirror (Self-Healing)",
+      "description": "Runs the self-healing reconciliation pipeline:\n1. Trigger Auth0 snapshot export\n2. Poll export job status\n3. Get fresh download link (60-sec TTL)\n4. Send email summary with drift report",
+      "item": [
+        {
+          "name": "2.1 – Trigger Snapshot Export",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('exportJobId returned', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.jobId).to.be.a('string').and.not.empty;",
+                  "    pm.collectionVariables.set('exportJobId', body.jobId);",
+                  "    console.log('Export Job ID captured:', body.jobId);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1/users/export-snapshot", "host": ["{{baseUrl}}"], "path": ["api","v1","users","export-snapshot"] }
+          },
+          "response": []
+        },
+        {
+          "name": "2.2 – Poll Export Job Status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('status field present', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.status).to.be.a('string');",
+                  "    console.log('Export status:', body.status);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1/jobs/{{exportJobId}}/status", "host": ["{{baseUrl}}"], "path": ["api","v1","jobs","{{exportJobId}}","status"] }
+          },
+          "response": []
+        },
+        {
+          "name": "2.3 – Get Fresh Download Link (60-sec TTL)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('downloadUrl present', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.downloadUrl).to.be.a('string').and.not.empty;",
+                  "    pm.expect(body.expiresAt).to.be.a('string');",
+                  "    console.log('Download URL:', body.downloadUrl, '| Expires:', body.expiresAt);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1/jobs/{{exportJobId}}/download-link", "host": ["{{baseUrl}}"], "path": ["api","v1","jobs","{{exportJobId}}","download-link"] }
+          },
+          "response": []
+        },
+        {
+          "name": "2.4 – Send Drift Report Email Summary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('sent is true', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.sent).to.be.true;",
+                  "    console.log('Drift summary email log path:', body.logPath);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": { "raw": "{{baseUrl}}/api/v1/notifications/email-summary", "host": ["{{baseUrl}}"], "path": ["api","v1","notifications","email-summary"] },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"totalSynced\": 0,\n  \"totalErrors\": 2,\n  \"durationSeconds\": 45,\n  \"chunksProcessed\": 0,\n  \"errorDetails\": [\n    {\n      \"userId\": \"auth0|drift001\",\n      \"email\": \"drifted_user_1@mock-lods.internal\",\n      \"errorCode\": \"DRIFT_MISSING\",\n      \"message\": \"User exists in mirror but not found in Auth0 snapshot\"\n    },\n    {\n      \"userId\": \"auth0|drift002\",\n      \"email\": \"drifted_user_2@mock-lods.internal\",\n      \"errorCode\": \"DRIFT_EMAIL_MISMATCH\",\n      \"message\": \"Email in mirror does not match Auth0 snapshot value\"\n    }\n  ]\n}"
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
