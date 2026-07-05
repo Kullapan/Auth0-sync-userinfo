@@ -2,6 +2,10 @@ package com.example.auth0sync.controller
 
 import com.example.auth0sync.service.Auth0Service
 import org.slf4j.LoggerFactory
+import org.springframework.core.io.InputStreamResource
+import org.springframework.core.io.Resource
+import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.*
 import java.time.Instant
@@ -65,5 +69,21 @@ class ExportController(private val auth0Service: Auth0Service) {
             result.jobId, result.expiresAt
         )
         return ResponseEntity.ok(response)
+    }
+
+    /**
+     * GET /api/v1/jobs/{jobId}/download
+     * Downloads and streams the user export snapshot directly back to the client.
+     */
+    @GetMapping("/jobs/{jobId}/download", produces = [MediaType.APPLICATION_OCTET_STREAM_VALUE])
+    fun downloadExport(@PathVariable jobId: String): ResponseEntity<Resource> {
+        logger.info("Streaming download for jobId={}", jobId)
+        val stream = auth0Service.downloadExportStream(jobId)
+        val resource = InputStreamResource(stream)
+        
+        return ResponseEntity.ok()
+            .contentType(MediaType.APPLICATION_OCTET_STREAM)
+            .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"users-export-$jobId.json.gz\"")
+            .body(resource)
     }
 }

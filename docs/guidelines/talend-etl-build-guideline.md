@@ -1,4 +1,4 @@
-﻿# Talend ETL Build Guideline
+# Talend ETL Build Guideline
 ## Auth0 Hybrid ETL Pipeline — Hop 2: Talend Studio
 > **Author**: Expert Data Architect & Talend Developer
 > **Last Updated**: 2026-07-05
@@ -712,13 +712,12 @@ String payload = "{"
 ```
 [tRunJob: Job_02a_TriggerExport]
     → OnSubjobOk → [tRunJob: Job_02b_PollExportStatus]
-    → OnSubjobOk → [tRunJob: Job_02c_RenewDownloadLink]   ← 60-sec link renewal
-    → OnSubjobOk → [tRunJob: Job_02d_DownloadAndLoad]     ← compute MD5 on load
-    → OnSubjobOk → [tRunJob: Job_02e_RunMD5Diff]          ← MD5 comparison
+    → OnSubjobOk → [tRunJob: Job_02c_DownloadAndLoad]     ← direct download stream & load (MD5)
+    → OnSubjobOk → [tRunJob: Job_02d_RunMD5Diff]          ← MD5 comparison
     → OnSubjobOk →  (drift_count > 0?)
-        → Yes → [tRunJob: Job_02f_TargetedUpdateMirror]
-              → [tRunJob: Job_02g_SendDriftEmailSummary]
-        → No  → [tLogRow: "No drift. Mirror is in sync."]
+        → Yes → [tRunJob: Job_02e_TargetedUpdateMirror]
+              → [tRunJob: Job_02f_SendDriftEmailSummary]
+        → No  --> [tLogRow: "No drift. Mirror is in sync."]
 ```
 
 ---
@@ -752,26 +751,13 @@ String payload = "{"
 
 ---
 
-### 5.4 `Job_02c_RenewDownloadLink` — 60-Second Link Renewal
+### 5.4 `Job_02c_DownloadAndLoad` — Stream & Load Snapshot with MD5
 
-> [!CAUTION]
-> **Always renew the download link immediately before download.** Auth0 export download URLs expire within 60 seconds. Never reuse the URL from the poll response — always request a fresh one here.
-
-```
-[tRESTClient: GET /api/v1/jobs/{EXPORT_JOB_ID}/download-link]
-    → [tExtractJSONFields: download_url]
-        → [tJava: globalMap.put("SNAPSHOT_DOWNLOAD_URL", download_url)]
-```
-
----
-
-### 5.5 `Job_02d_DownloadAndLoad` — Stream & Load Snapshot with MD5
-
-**Purpose**: Download Auth0 export, compute `md5_hash` for each record during load, and write to `stg_auth0_actual_snapshot`.
+**Purpose**: Stream the Auth0 export file directly from the Middle API, compute `md5_hash` for each record during load, and write to `stg_auth0_actual_snapshot`.
 
 ```
 [tDBRow: TRUNCATE stg_auth0_actual_snapshot]
-    → [tRESTClient: GET snapshot via SNAPSHOT_DOWNLOAD_URL]
+    → [tRESTClient: GET /api/v1/jobs/{EXPORT_JOB_ID}/download]
         → [tJavaFlex: parse NDJSON lines]
             → [tMap: map fields + compute MD5]
                 → [tDBOutput: INSERT into stg_auth0_actual_snapshot]
@@ -811,7 +797,7 @@ org.apache.commons.codec.digest.DigestUtils.md5Hex(
 
 ---
 
-### 5.6 `Job_02e_RunMD5Diff` — MD5-Based Reconcile Diff
+### 5.5 `Job_02d_RunMD5Diff` — MD5-Based Reconcile Diff
 
 > [!IMPORTANT]
 > **Answer to your comment**: The reconcile diff also uses MD5 comparison. Instead of comparing each column with `IS DISTINCT FROM`, we compare `mirror.md5_hash != snapshot.md5_hash` to detect drifted records efficiently.
@@ -915,7 +901,7 @@ System.out.println("  PHANTOM = " + phantomCount + "  MISSING = " + missingCount
 
 ---
 
-### 5.7 `Job_02f_TargetedUpdateMirror` — Targeted MD5 Correction
+### 5.6 `Job_02e_TargetedUpdateMirror` — Targeted MD5 Correction
 
 **Purpose**: Only correct `MISSING` and `DRIFTED` rows in the mirror. `PHANTOM` rows go to the error log only.
 
@@ -960,7 +946,7 @@ WHERE userid = ?
 
 ---
 
-### 5.8 `Job_02g_SendDriftEmailSummary` — Drift Email
+### 5.7 `Job_02f_SendDriftEmailSummary` — Drift Email
 
 ```java
 // tJava: build drift email payload
@@ -991,13 +977,12 @@ globalMap.put("DRIFT_EMAIL_PAYLOAD", payload);
 | `TOTAL_SUCCESS_ROWS` | `Job_01e` | `Job_01f` | Successfully upserted to mirror |
 | `TOTAL_ERROR_ROWS` | `Job_01d` | `Job_01f` | Rows in error log |
 | `EXPORT_JOB_ID` | `Job_02a` | `Job_02b`, `Job_02c` | Auth0 export job ID |
-| `SNAPSHOT_DOWNLOAD_URL` | `Job_02c` | `Job_02d` | Fresh 60-sec download link |
-| `DRIFT_COUNT` | `Job_02e` | `Job_02_Main` | Total drift row count |
-| `HAS_DRIFT` | `Job_02e` | `Job_02_Main` | Boolean branch condition |
-| `PHANTOM_COUNT` | `Job_02e` | `Job_02g` | Count by drift type |
-| `MISSING_COUNT` | `Job_02e` | `Job_02g` | Count by drift type |
-| `DRIFTED_COUNT` | `Job_02e` | `Job_02g` | Count by drift type |
-| `TARGETED_UPDATE_COUNT` | `Job_02f` | `Job_02g` | Mirror rows actually updated |
+| `DRIFT_COUNT` | `Job_02d` | `Job_02_Main` | Total drift row count |
+| `HAS_DRIFT` | `Job_02d` | `Job_02_Main` | Boolean branch condition |
+| `PHANTOM_COUNT` | `Job_02d` | `Job_02f` | Count by drift type |
+| `MISSING_COUNT` | `Job_02d` | `Job_02f` | Count by drift type |
+| `DRIFTED_COUNT` | `Job_02d` | `Job_02f` | Count by drift type |
+| `TARGETED_UPDATE_COUNT` | `Job_02e` | `Job_02f` | Mirror rows actually updated |
 
 ---
 
@@ -1046,6 +1031,6 @@ globalMap.put("DRIFT_EMAIL_PAYLOAD", payload);
 - [ ] DRIFTED rows: mirror `md5_hash` set to NULL + `updated_at` reset to epoch
 - [ ] MISSING rows: mirror `md5_hash` set to NULL + `updated_at` reset to epoch
 - [ ] PHANTOM rows: logged to error log only — not written to mirror
-- [ ] 60-second download link renewed in dedicated `Job_02c` — never skipped
+- [ ] Direct export download stream routed via `/api/v1/jobs/{EXPORT_JOB_ID}/download` — no direct S3 access required in Talend
 - [ ] Drift email sent only when `DRIFT_COUNT > 0`
 

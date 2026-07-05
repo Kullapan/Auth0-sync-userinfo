@@ -1,0 +1,307 @@
+openapi: 3.0.0
+info:
+  title: Auth0 Sync Middle API
+  description: |
+    Middle API (Hop 3) layer developed in Kotlin and Spring Boot.
+    Serves as an incremental delta buffer and a self-healing reconciliation bridge between Talend ETL (Hop 2) and Auth0.
+  version: 1.0.0
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+paths:
+  /api/v1/users/sync-incremental:
+    post:
+      summary: Submit Bulk Import Job
+      description: |
+        Accepts a JSON array of user records and initiates an asynchronous bulk user import job in Auth0 (or simulates one in offline mode).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncIncrementalRequest'
+      responses:
+        '202':
+          description: Import job successfully queued in Auth0/simulation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncIncrementalResponse'
+        '400':
+          description: Invalid request payload (empty users list or bad format).
+
+  /api/v1/jobs/{jobId}/status:
+    get:
+      summary: Get Job Status
+      description: Polls the processing status of a user import or user export job.
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          description: The ID of the import or export job.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Job status details retrieved successfully.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobStatusResponse'
+        '404':
+          description: Job ID not found.
+
+  /api/v1/jobs/{jobId}/errors:
+    get:
+      summary: Get Import Job Errors
+      description: Retrieves the detailed list of failed records for a completed import job.
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          description: The ID of the completed import job.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Detailed records of failed entries returned.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/JobErrorResponse'
+
+  /api/v1/users/export-snapshot:
+    get:
+      summary: Trigger Export Snapshot
+      description: Triggers a full user snapshot export job in Auth0.
+      responses:
+        '202':
+          description: Export snapshot job successfully triggered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportSnapshotResponse'
+
+  /api/v1/jobs/{jobId}/download-link:
+    get:
+      summary: Request Fresh Download Link
+      description: Requests a fresh, short-lived (60-second TTL) URL to stream/download the completed export snapshot.
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          description: The completed export job ID.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Short-lived download link issued successfully.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DownloadLinkResponse'
+        '400':
+          description: Export file not ready or location link unavailable.
+
+  /api/v1/jobs/{jobId}/download:
+    get:
+      summary: Direct Streaming Download
+      description: Downloads and streams the user export snapshot directly back to the client as a gzipped file attachment.
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          description: The completed export job ID.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Direct gzipped stream download initiated successfully.
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+                example: attachment; filename="users-export-mock-export-72124508.json.gz"
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Export file not ready or download failed.
+
+  /api/v1/notifications/email-summary:
+    post:
+      summary: Deliver E2E Run Email Summary
+      description: Accepts a sync execution summary statistics payload and logs/records an HTML layout email notification.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailSummaryRequest'
+      responses:
+        '200':
+          description: Summary email logged and saved successfully.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmailSummaryResponse'
+
+components:
+  schemas:
+    SyncIncrementalRequest:
+      type: object
+      required:
+        - users
+      properties:
+        users:
+          type: array
+          minItems: 1
+          description: List of user objects containing operational metadata to import.
+          items:
+            type: object
+            additionalProperties: true
+
+    SyncIncrementalResponse:
+      type: object
+      properties:
+        jobId:
+          type: string
+          example: mock-import-4fcfbd10-85f7-41ec-b9a3-5c029367fb74
+        status:
+          type: string
+          example: queued
+        totalRecords:
+          type: integer
+          example: 15000
+
+    JobStatusResponse:
+      type: object
+      properties:
+        jobId:
+          type: string
+          example: mock-import-4fcfbd10-85f7-41ec-b9a3-5c029367fb74
+        status:
+          type: string
+          example: completed
+        summary:
+          $ref: '#/components/schemas/JobStatusSummaryDto'
+
+    JobStatusSummaryDto:
+      type: object
+      properties:
+        total:
+          type: integer
+          example: 15000
+        processed:
+          type: integer
+          example: 14700
+        failed:
+          type: integer
+          example: 300
+
+    JobErrorResponse:
+      type: object
+      properties:
+        userId:
+          type: string
+          example: auth0|lods_user_001
+        email:
+          type: string
+          example: user1@example.com
+        errorCode:
+          type: string
+          example: ERR_DUPLICATE_EMAIL
+        message:
+          type: string
+          example: User already exists with this email address.
+
+    ExportSnapshotResponse:
+      type: object
+      properties:
+        jobId:
+          type: string
+          example: mock-export-72124508-ef0a-4a6c-b3b4-b96e625a5fbc
+        status:
+          type: string
+          example: pending
+        message:
+          type: string
+          example: Export job queued successfully (mock mode)
+
+    DownloadLinkResponse:
+      type: object
+      properties:
+        jobId:
+          type: string
+          example: mock-export-72124508-ef0a-4a6c-b3b4-b96e625a5fbc
+        downloadUrl:
+          type: string
+          example: https://mock-storage.auth0.com/exports/mock-export-72124508-ef0a-4a6c-b3b4-b96e625a5fbc/users-export.json.gz?expires=1783328570
+        expiresAt:
+          type: string
+          format: date-time
+          example: '2026-07-05T08:50:00Z'
+
+    EmailSummaryRequest:
+      type: object
+      required:
+        - totalSynced
+        - totalErrors
+        - durationSeconds
+        - chunksProcessed
+      properties:
+        totalSynced:
+          type: integer
+          minimum: 0
+          example: 19500
+        totalErrors:
+          type: integer
+          minimum: 0
+          example: 2
+        durationSeconds:
+          type: integer
+          minimum: 0
+          example: 45
+        chunksProcessed:
+          type: integer
+          minimum: 0
+          example: 1
+        errorDetails:
+          type: array
+          items:
+            $ref: '#/components/schemas/ErrorDetail'
+
+    ErrorDetail:
+      type: object
+      required:
+        - userId
+        - email
+        - errorCode
+        - message
+      properties:
+        userId:
+          type: string
+          example: auth0|lods_user_00001
+        email:
+          type: string
+          example: user1@example.com
+        errorCode:
+          type: string
+          example: ERR_DUPLICATE_EMAIL
+        message:
+          type: string
+          example: User already exists with this email address.
+
+    EmailSummaryResponse:
+      type: object
+      properties:
+        sent:
+          type: boolean
+          example: true
+        logPath:
+          type: string
+          example: /app/email-notifications.log

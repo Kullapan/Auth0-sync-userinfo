@@ -8,10 +8,15 @@ import org.springframework.http.*
 import org.springframework.stereotype.Service
 import org.springframework.util.LinkedMultiValueMap
 import org.springframework.web.client.RestTemplate
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.URL
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.GZIPOutputStream
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -368,5 +373,47 @@ class Auth0Service(
         val expiresAt = Instant.now().plusSeconds(60)
         logger.info("REAL: Fresh download link retrieved for job {}", jobId)
         return DownloadLinkResult(jobId = jobId, downloadUrl = location, expiresAt = expiresAt)
+    }
+
+    // ── Download Export Stream ────────────────────────────────────────────
+
+    fun downloadExportStream(jobId: String): InputStream {
+        return if (isMockMode) mockDownloadExportStream(jobId) else realDownloadExportStream(jobId)
+    }
+
+    private fun mockDownloadExportStream(jobId: String): InputStream {
+        logger.info("MOCK: Generating mock download stream for jobId={}", jobId)
+        val job = jobStore[jobId]
+        val totalRecords = if (job != null && job.totalRecords > 0) job.totalRecords else 100
+        val mockUsers = (1..totalRecords).map { i ->
+            mapOf(
+                "user_id" to "auth0|mock_lods_$i",
+                "email" to "mock_user_$i@example.com",
+                "name" to "Mock User $i",
+                "given_name" to "Mock",
+                "family_name" to "User $i",
+                "phone_number" to "+66899999$i",
+                "created_at" to Instant.now().toString(),
+                "updated_at" to Instant.now().toString()
+            )
+        }
+        val ndjson = mockUsers.joinToString("\n") { u -> objectMapper.writeValueAsString(u) } + "\n"
+        val bos = ByteArrayOutputStream()
+        GZIPOutputStream(bos).use { gzos ->
+            gzos.write(ndjson.toByteArray(Charsets.UTF_8))
+        }
+        return ByteArrayInputStream(bos.toByteArray())
+    }
+
+    private fun realDownloadExportStream(jobId: String): InputStream {
+        logger.info("REAL: Downloading export stream from Auth0 for jobId={}", jobId)
+        val downloadLink = realGetFreshDownloadLink(jobId)
+        val url = URL(downloadLink.downloadUrl)
+        val connection = url.openConnection() as java.net.HttpURLConnection
+        connection.requestMethod = "GET"
+        if (connection.responseCode >= 400) {
+            throw IllegalStateException("Failed to download export from Auth0 S3, response code: ${connection.responseCode}")
+        }
+        return connection.inputStream
     }
 }
