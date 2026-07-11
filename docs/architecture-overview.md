@@ -49,3 +49,8 @@ This flow is run on a daily schedule to compute changes in `LODS` since the last
 ### 2. Refresh Mirror Mode (Self-Healing)
 This flow is run periodically to reconcile any state discrepancies (drift) between Auth0 and our local `stg_auth0_sent_mirror`.
 - Sequence Diagram: [02-refresh-mirror.mmd](./sequence-diagrams/02-refresh-mirror.mmd)
+
+### 3. Row-by-Row User Synchronization
+This flow is run near-real-time or transactionally to synchronize individual user changes from LODS into Auth0 and log errors synchronously.
+- Sequence Diagram: [03-row-by-row-sync.mmd](./sequence-diagrams/03-row-by-row-sync.mmd)
+

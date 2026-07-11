@@ -1,0 +1,54 @@
+sequenceDiagram
+    autonumber
+    participant LODS as LODS (Source Database)
+    participant Talend as Talend ETL + RDS (Mirror Database)
+    participant MiddleAPI as Local API (Middle Layer)
+    participant Auth0 as Auth0
+    
+    rect rgb(240, 255, 240)
+    note right of LODS: 3. Row-by-Row User Synchronization Flow (Transactional)
+    
+    %% Subjob 1: Extract & Land
+    Note over LODS, Talend: [Subjob 1: Extract & Land]
+    Talend->>LODS: SELECT userid, email, mobileno, firstname, lastname, status, updated_at...
+    LODS-->>Talend: ส่งคืนข้อมูลผู้ใช้ทั้งหมด
+    Talend->>Talend: คำนวณ MD5 Fingerprint ด้วย PostgreSQL MD5()
+    Talend->>Talend: TRUNCATE & Bulk Ingest ลงใน stg_lods_landing
+    
+    %% Subjob 2: Reconcile & Push
+    Note over Talend, MiddleAPI: [Subjob 2: Reconcile & Push Row-by-Row]
+    Talend->>Talend: SQL Diff: เปรียบเทียบตาราง stg_lods_landing และ stg_auth0_sent_mirror (ด้วย md5_hash)
+    Note right of Talend: ดึงข้อมูลเฉพาะเรคคอร์ดที่เปลี่ยนแปลง (New / Drifted)<br/>และทำการลูปเพื่อส่งข้อมูลแบบ Row-by-Row
+    
+    loop ประมวลผลทีละเรคคอร์ด (Row-by-Row Loop)
+        Talend->>MiddleAPI: POST /api/v1/users/sync-row (ส่ง payload รายบุคคล)
+        MiddleAPI->>MiddleAPI: ดึง & ตรวจสอบ cached token (Management API)
+        
+        %% Try PATCH (Update)
+        MiddleAPI->>Auth0: PATCH /api/v2/users/{user_id} (อัปเดตผู้ใช้)
+        
+        alt กรณีผู้ใช้มีอยู่แล้วใน Auth0 (200 OK)
+            Auth0-->>MiddleAPI: HTTP 200 OK (อัปเดตสำเร็จ)
+            MiddleAPI-->>Talend: HTTP 200 OK (action: "update", status: "success")
+            Talend->>Talend: SQL Upsert เรคคอร์ดลงใน stg_auth0_sent_mirror
+            
+        else กรณีไม่พบผู้ใช้ใน Auth0 (404 Not Found)
+            Auth0-->>MiddleAPI: HTTP 404 Not Found (ไม่มีผู้ใช้นี้)
+            MiddleAPI->>MiddleAPI: สกัด 404 และสุ่มสร้าง Password ปลอดภัย
+            MiddleAPI->>Auth0: POST /api/v2/users (สร้างผู้ใช้ใหม่ใน Auth0)
+            Auth0-->>MiddleAPI: HTTP 201 Created (สร้างสำเร็จ)
+            MiddleAPI-->>Talend: HTTP 201 Created (action: "create", status: "success")
+            Talend->>Talend: SQL Upsert เรคคอร์ดลงใน stg_auth0_sent_mirror
+            
+        else กรณีติด Rate Limit (429 Too Many Requests)
+            Auth0-->>MiddleAPI: HTTP 429 Too Many Requests (เกิน Rate Limit)
+            MiddleAPI-->>Talend: HTTP 429 Too Many Requests (พร้อม headers Limit)
+            Talend->>Talend: หน่วงเวลาด้วย Exponential Backoff (Thread.sleep) และลูป Retry
+            
+        else กรณีพบข้อผิดพลาดอื่น ๆ (400 / 500 Failure)
+            Auth0-->>MiddleAPI: HTTP 400 Bad Request / 500 Error
+            MiddleAPI-->>Talend: HTTP 400/500 พร้อมคำอธิบายข้อผิดพลาด
+            Talend->>Talend: ถอดรหัส JSON และบันทึกข้อผิดพลาดลง stg_auth0_sync_error_logs
+        end
+    end
+    end

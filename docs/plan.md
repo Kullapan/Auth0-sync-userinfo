@@ -11,9 +11,13 @@ auth0-incremental-etl-demo/
 │   ├── architecture-overview.md
 │   ├── plan.md                         # This plan document
 │   ├── task.md                         # Task checklist & tracking
+│   ├── guidelines/
+│   │   ├── talend-etl-build-guideline.md
+│   │   └── auth0-update-by-row-guideline.md
 │   └── sequence-diagrams/
 │       ├── 01-daily-sync-auto-heal.mmd
-│       └── 02-refresh-mirror.mmd
+│       ├── 02-refresh-mirror.mmd
+│       └── 03-row-by-row-sync.mmd
 │
 ├── 01-database-layer/                  # Hop 1: Database & SQL Scripts
 │   ├── init-scripts/

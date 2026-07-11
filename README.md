@@ -28,9 +28,11 @@
 | Document | Description |
 |---|---|
 | [Talend ETL Build Guideline](docs/guidelines/talend-etl-build-guideline.md) | **Primary reference** — Talend Studio job construction, MD5 diff strategy, two-DB architecture, all SQL and Java snippets |
+| [Row-by-Row Sync Guideline](docs/guidelines/auth0-update-by-row-guideline.md) | Architectural and design guidelines for synchronous row-by-row user updates |
 | [Architecture Overview](docs/architecture-overview.md) | 4-hop system architecture and data flow summary |
 | [Daily Sync Sequence Diagram](docs/sequence-diagrams/01-daily-sync-auto-heal.mmd) | Step-by-step sequence for Flow 01 |
 | [Refresh Mirror Sequence Diagram](docs/sequence-diagrams/02-refresh-mirror.mmd) | Step-by-step sequence for Flow 02 |
+| [Row-by-Row Sync Sequence Diagram](docs/sequence-diagrams/03-row-by-row-sync.mmd) | Step-by-step sequence for transactional row-by-row updates |
 
 ---
 
@@ -175,9 +177,13 @@ auth0-incremental-etl-demo/
 │   ├── architecture-overview.md
 │   ├── plan.md
 │   ├── task.md
+│   ├── guidelines/
+│   │   ├── talend-etl-build-guideline.md
+│   │   └── auth0-update-by-row-guideline.md
 │   └── sequence-diagrams/
 │       ├── 01-daily-sync-auto-heal.mmd
-│       └── 02-refresh-mirror.mmd
+│       ├── 02-refresh-mirror.mmd
+│       └── 03-row-by-row-sync.mmd
 │
 ├── 01-database-layer/                  # Hop 1: PostgreSQL
 │   ├── init-scripts/
